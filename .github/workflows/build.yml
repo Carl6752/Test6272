@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'drastic64_project.zip'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
@@ -12,43 +13,76 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prepare log folder
+        run: mkdir -p logs
+
       - name: Unzip project
         run: |
-          unzip -q drastic64_project.zip -d work
+          set -o pipefail
+          ls -la
+          unzip -q drastic64_project.zip -d work 2>&1 | tee logs/01_unzip.log
           P="$(dirname "$(find work -maxdepth 3 -name CMakeLists.txt | head -1)")"
           echo "PROJ=$P" >> "$GITHUB_ENV"
+          echo "project dir: $P"
+          # link against the real libarchive target name (ALIAS targets can be directory-scoped)
+          sed -i 's/seedless_libarchive/archive_static/' "$P/CMakeLists.txt"
 
       - name: Fetch Lua 5.3.0
-        run: git clone --depth 1 --branch v5.3.0 https://github.com/lua/lua.git "$PROJ/core/third_party/lua"
+        run: |
+          set -o pipefail
+          git clone --depth 1 --branch v5.3.0 https://github.com/lua/lua.git "$PROJ/core/third_party/lua" 2>&1 | tee logs/02_lua.log
 
       - name: Install NDK 25.2.9519653 and Ninja
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653"
+          set -o pipefail
+          {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ninja-build
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653"
+            ls "$ANDROID_HOME/ndk"
+          } 2>&1 | tee logs/03_ndk.log
           echo "NDK=$ANDROID_HOME/ndk/25.2.9519653" >> "$GITHUB_ENV"
 
       - name: Configure
         run: |
+          set -o pipefail
           cmake -S "$PROJ" -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
-            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_BUILD_TYPE=Release 2>&1 | tee logs/04_configure.log
 
       - name: Build native libraries
-        run: cmake --build build -j"$(nproc)" 2>&1 | tee build.log
+        run: |
+          set -o pipefail
+          cmake --build build -j"$(nproc)" 2>&1 | tee logs/05_build.log
 
       - name: Package and sign APK
         run: |
-          ls -la build/*.so
-          python3 "$PROJ/tools/make_apk.py" "$PROJ/base/DraStic_Personalizacion_v82.apk" build/libdrastic_arm64.so build/libdrastic_cpu.so unsigned.apk
-          curl -sfL -o uas.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
-          java -jar uas.jar -a unsigned.apk -o signed --allowResign
-          mv signed/*.apk DraStic_Personalizacion_64bit.apk
+          set -o pipefail
+          {
+            ls -la build/*.so
+            python3 "$PROJ/tools/make_apk.py" "$PROJ/base/DraStic_Personalizacion_v82.apk" build/libdrastic_arm64.so build/libdrastic_cpu.so unsigned.apk
+            curl -sfL -o uas.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
+            java -jar uas.jar -a unsigned.apk -o signed --allowResign
+            mv signed/*.apk DraStic_Personalizacion_64bit.apk
+          } 2>&1 | tee logs/06_package.log
+
+      - name: Error summary
+        if: failure()
+        run: |
+          echo "===== ARCHIVOS DE LOG ====="; ls -la logs
+          for f in logs/*.log; do
+            echo; echo "===== $f (ultimas 25 lineas) ====="; tail -n 25 "$f"
+          done
+          echo; echo "===== LINEAS CON ERROR ====="
+          grep -hn -i "error\|fatal\|failed\|not found\|no such" logs/*.log | head -40 || true
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -58,9 +92,11 @@ jobs:
             DraStic_Personalizacion_64bit.apk
             build/libdrastic_arm64.so
             build/libdrastic_cpu.so
-            build.log
+            logs/
+          if-no-files-found: warn
 
       - name: Publish APK as a release (direct download)
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
