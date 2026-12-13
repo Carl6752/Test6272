@@ -32,6 +32,9 @@ jobs:
           echo "project dir: $P"
           # link against the real libarchive target name (ALIAS targets can be directory-scoped)
           sed -i 's/seedless_libarchive/archive_static/' "$P/CMakeLists.txt"
+          # core already uses the plain target_link_libraries signature on recon_fn
+          sed -i 's/target_link_libraries(recon_fn PRIVATE/target_link_libraries(recon_fn/' "$P/CMakeLists.txt"
+          grep -n 'target_link_libraries' "$P/CMakeLists.txt"
 
       - name: Fetch Lua 5.3.0
         run: |
