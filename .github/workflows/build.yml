@@ -74,8 +74,16 @@ jobs:
             AJAR="$ANDROID_HOME/platforms/android-34/android.jar"
             D8="$ANDROID_HOME/build-tools/34.0.0/d8"
             test -f "$AJAR" && test -f "$D8"
+            JSRC="$(find work -type f -name Multiplayer.java | head -1)"
+            if [ -z "$JSRC" ]; then
+              echo "ERROR: drastic64_project.zip no contiene Multiplayer.java. Agregalo como drastic64/java/Multiplayer.java dentro del zip."
+              echo "Contenido del proyecto (java y raiz):"
+              ls -la "$PROJ" "$PROJ/java" 2>&1 || true
+              exit 1
+            fi
+            echo "Usando fuente: $JSRC"
             rm -rf jcls && mkdir -p jcls
-            javac -source 8 -target 8 -Xlint:-options -bootclasspath "$AJAR" -d jcls "$PROJ/java/Multiplayer.java"
+            javac -source 8 -target 8 -Xlint:-options -bootclasspath "$AJAR" -d jcls "$JSRC"
             find jcls -name '*.class' | sort
             (cd jcls && jar cf ../multiplayer.jar .)
             rm -rf dexout && mkdir -p dexout
