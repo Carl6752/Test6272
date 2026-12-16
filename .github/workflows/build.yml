@@ -27,7 +27,7 @@ jobs:
           set -o pipefail
           ls -la
           unzip -q drastic64_project.zip -d work 2>&1 | tee logs/01_unzip.log
-          P="$(dirname "$(find work -maxdepth 3 -name CMakeLists.txt | head -1)")"
+          P="$(dirname "$(find work -maxdepth 3 -name CMakeLists.txt | awk '{print length, $0}' | sort -n | head -1 | cut -d" " -f2-)")"
           echo "PROJ=$P" >> "$GITHUB_ENV"
           echo "project dir: $P"
           # link against the real libarchive target name (ALIAS targets can be directory-scoped)
