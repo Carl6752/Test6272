@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   build:
+    needs: melonds
+    if: ${{ !cancelled() }}   # si melonDS falla, el APK sale igual, sin ese motor
     runs-on: ubuntu-22.04
     defaults:
       run:
@@ -21,6 +23,12 @@ jobs:
 
       - name: Prepare log folder
         run: mkdir -p logs
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: melonDS_arm64
+          path: melon
 
       - name: Unzip project
         run: |
@@ -92,7 +100,7 @@ jobs:
 
             # 2) compile Multiplayer.java -> dex
             rm -rf jcls dexout && mkdir -p jcls dexout
-            javac -source 8 -target 8 -Xlint:-options -bootclasspath "$AJAR" -d jcls "$JSRC"
+            javac -encoding utf-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$AJAR" -d jcls "$(dirname "$JSRC")"/*.java
             (cd jcls && jar cf ../multiplayer.jar .)
             JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}" "$D8" --release --min-api 21 --lib "$AJAR" --output dexout multiplayer.jar
             ls -la dexout
@@ -125,7 +133,10 @@ jobs:
           set -o pipefail
           {
             ls -la build/*.so
-            python3 "$PROJ/tools/make_apk.py" base_new.apk build/libdrastic_arm64.so build/libdrastic_cpu.so unsigned.apk
+            EXTRA=""
+            CORE_SO="$(find melon -name libmelondsds.so | head -1)"
+            if [ -n "$CORE_SO" ]; then EXTRA="build/libmelon_host.so $CORE_SO"; else echo "AVISO: APK sin melonDS"; fi
+            python3 "$PROJ/tools/make_apk.py" base_new.apk build/libdrastic_arm64.so build/libdrastic_cpu.so unsigned.apk $EXTRA
             curl -sfL -o uas.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
             java -jar uas.jar -a unsigned.apk -o signed --allowResign
             mv signed/*.apk DraStic_Personalizacion_64bit.apk
@@ -159,3 +170,31 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: DraStic 64-bit build ${{ github.run_number }}
           files: DraStic_Personalizacion_64bit.apk
+
+  # Segundo motor (melonDS DS): se compila aqui y el trabajo "build" lo mete en el APK.
+  melonds:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build melonDS DS (arm64)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p logs out
+          unzip -q drastic64_project.zip -d work
+          S="$(find work -name build_melonds.sh | head -1)"
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+          NDK="$ANDROID_HOME/ndk/27.2.12479018" bash "$S" out 2>&1 | tee logs/melonds.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: melonDS_arm64
+          path: |
+            out/libmelondsds.so
+            logs/
+          if-no-files-found: warn
